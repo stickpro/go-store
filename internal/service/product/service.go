@@ -189,40 +189,14 @@ func (s *Service) GetProductBySku(ctx context.Context, sku string, opts ...repos
 }
 
 func (s *Service) UpdateProduct(ctx context.Context, d dto.UpdateProductDTO) (*models.Product, error) {
-	// Name is populated exclusively via the Kafka product exchange, not the admin
-	// API, so it must be carried over from the existing row to avoid the full
-	// Update statement blanking it out.
+	// The generated Update rewrites every column, so fields the admin API does not
+	// own must be read back first — see buildUpdateParams.
 	existing, err := s.storage.Products().GetByID(ctx, d.ID)
 	if err != nil {
 		return nil, pgerror.ParseError(err)
 	}
 
-	productParams := repository_products.UpdateParams{
-		ID:             d.ID,
-		Name:           existing.Name,
-		ManufacturerID: d.ManufacturerID,
-		Sku:            pgtypeutils.EncodeText(d.Sku),
-		Upc:            pgtypeutils.EncodeText(d.Upc),
-		Ean:            pgtypeutils.EncodeText(d.Ean),
-		Jan:            pgtypeutils.EncodeText(d.Jan),
-		Isbn:           pgtypeutils.EncodeText(d.Isbn),
-		Mpn:            pgtypeutils.EncodeText(d.Mpn),
-		Location:       pgtypeutils.EncodeText(d.Location),
-		Quantity:       d.Quantity,
-		Image:          pgtypeutils.EncodeText(d.Image),
-		StockStatus:    d.StockStatus,
-		PriceRetail:    d.PriceRetail,
-		PriceBusiness:  d.PriceBusiness,
-		PriceWholesale: d.PriceWholeSale,
-		Weight:         d.Weight,
-		Length:         d.Length,
-		Width:          d.Width,
-		Height:         d.Height,
-		Subtract:       d.Subtract,
-		Minimum:        d.Minimum,
-		SortOrder:      d.SortOrder,
-		IsEnable:       d.IsEnable,
-	}
+	productParams := buildUpdateParams(existing, d)
 
 	var prd *models.Product
 
@@ -336,6 +310,41 @@ func (s *Service) GetProductAttributesByID(ctx context.Context, id uuid.UUID) ([
 	}
 
 	return mapper.MapProductAttributesToGroupedDTO(rawAttributes), nil
+}
+
+// buildUpdateParams maps an admin update onto the full-row Update statement.
+// Name and ExternalID are owned by the Kafka product exchange, not the admin
+// API, so they are carried over from the existing row: leaving them zero would
+// blank them out, and a lost external_id makes the next ERP message create a
+// duplicate product and drops the ERP key from order lines.
+func buildUpdateParams(existing *models.Product, d dto.UpdateProductDTO) repository_products.UpdateParams {
+	return repository_products.UpdateParams{
+		ID:             d.ID,
+		ExternalID:     existing.ExternalID,
+		Name:           existing.Name,
+		ManufacturerID: d.ManufacturerID,
+		Sku:            pgtypeutils.EncodeText(d.Sku),
+		Upc:            pgtypeutils.EncodeText(d.Upc),
+		Ean:            pgtypeutils.EncodeText(d.Ean),
+		Jan:            pgtypeutils.EncodeText(d.Jan),
+		Isbn:           pgtypeutils.EncodeText(d.Isbn),
+		Mpn:            pgtypeutils.EncodeText(d.Mpn),
+		Location:       pgtypeutils.EncodeText(d.Location),
+		Quantity:       d.Quantity,
+		Image:          pgtypeutils.EncodeText(d.Image),
+		StockStatus:    d.StockStatus,
+		PriceRetail:    d.PriceRetail,
+		PriceBusiness:  d.PriceBusiness,
+		PriceWholesale: d.PriceWholeSale,
+		Weight:         d.Weight,
+		Length:         d.Length,
+		Width:          d.Width,
+		Height:         d.Height,
+		Subtract:       d.Subtract,
+		Minimum:        d.Minimum,
+		SortOrder:      d.SortOrder,
+		IsEnable:       d.IsEnable,
+	}
 }
 
 func (s *Service) UpsertProductByExternalID(ctx context.Context, externalID string, d dto.ProductUpsertDTO, opts ...repository.Option) (*models.Product, error) {
